@@ -16,22 +16,12 @@ use super::btree_children::ChildBuffer;
 
 pub(crate) use crate::config::ORD_CHUNK_SIZE as DEFAULT_NODE_SIZE;
 
-/// Size parameters derived from the node size `N` of a B+Tree.
-///
-/// A leaf holds at most `N` entries and a branch holds at most `N` keys
-/// and `N + 1` children. ChildBuffer provides the extra slot on stable Rust.
-pub(crate) struct NodeSize<const N: usize>;
-
-impl<const N: usize> NodeSize<N> {
-    /// Post-monomorphization check that `N` is a usable node size. Referencing
-    /// this constant turns an invalid `N` into a compile error.
-    pub(crate) const VALID: () = assert!(
-        N >= 4 && N % 2 == 0,
+/// Call this in an inline `const` block to reject invalid node sizes at compile time.
+pub(crate) const fn check_node_size(n: usize) {
+    assert!(
+        n >= 4 && n % 2 == 0,
         "the node size of an OrdMap/OrdSet must be an even number of at least 4"
     );
-    const BRANCH_KEYS: usize = N;
-    const MEDIAN: usize = N / 2;
-    const THIRD: usize = N / 3;
 }
 
 /// A node in a `B+Tree`.
@@ -52,7 +42,7 @@ impl<K: Ord + std::fmt::Debug, V: std::fmt::Debug, P: SharedPointerKind, const N
         assert!(self.keys.len() <= N);
         // A parent only merges or rebalances a child branch once it has fewer than THIRD
         // keys, so a non-root branch can be as small as THIRD.
-        assert!(self.keys.len() >= if is_root { 1 } else { NodeSize::<N>::THIRD });
+        assert!(self.keys.len() >= if is_root { 1 } else { Self::THIRD });
         assert_eq!(self.keys.len() + 1, self.children.len());
         assert!(self.keys.windows(2).all(|w| w[0] < w[1]));
         match &self.children {
@@ -81,7 +71,7 @@ impl<K: Ord + std::fmt::Debug, V: std::fmt::Debug, const N: usize> Leaf<K, V, N>
     pub(crate) fn check_sane(&self, is_root: bool) -> usize {
         assert!(self.keys.len() <= N);
         assert!(self.keys.windows(2).all(|w| w[0].0 < w[1].0));
-        assert!(self.keys.len() >= if is_root { 0 } else { NodeSize::<N>::THIRD });
+        assert!(self.keys.len() >= if is_root { 0 } else { Self::THIRD });
         self.keys.len()
     }
 }
@@ -100,7 +90,7 @@ impl<K: Ord + std::fmt::Debug, V: std::fmt::Debug, P: SharedPointerKind, const N
 
 impl<K, V, P: SharedPointerKind, const N: usize> Node<K, V, P, N> {
     pub(crate) fn unit(key: K, value: V) -> Self {
-        let () = NodeSize::<N>::VALID;
+        const { check_node_size(N) };
         Node::Leaf(SharedPointer::new(Leaf {
             keys: Chunk::unit((key, value)),
         }))
@@ -127,9 +117,10 @@ impl<K, V, P: SharedPointerKind, const N: usize> Node<K, V, P, N> {
 /// * keys are ordered and unique
 /// * keys.len() + 1 == children.len()
 /// * all children have level = level - 1 (or level is 1 and all children are leaves)
-/// * all keys in the subtree at children[i] are between keys[i - 1] (if i > 0) and keys[i] (if i < keys.len()).
+/// * all keys in the subtree at `children[i]` are between `keys[i - 1]` (if `i > 0`)
+///   and `keys[i]` (if `i < keys.len()`)
 /// * root branch must have at least 1 key, whereas non-root branches must have at least THIRD keys
-/// * a branch has at most N keys and N + 1 children
+/// * a branch has at most `N` keys and `N + 1` children
 #[derive(Debug)]
 pub(crate) struct Branch<K, V, P: SharedPointerKind, const N: usize> {
     keys: Chunk<K, N>,
@@ -255,6 +246,9 @@ impl<K, V, P: SharedPointerKind, const N: usize> Children<K, V, P, N> {
 }
 
 impl<K, V, P: SharedPointerKind, const N: usize> Branch<K, V, P, N> {
+    const MEDIAN: usize = N / 2;
+    const THIRD: usize = N / 3;
+
     pub(crate) fn pop_single_child(&mut self) -> Option<Node<K, V, P, N>> {
         if self.children.len() == 1 {
             debug_assert_eq!(self.keys.len(), 0);
@@ -281,9 +275,15 @@ impl<K, V, P: SharedPointerKind, const N: usize> Branch<K, V, P, N> {
 /// * keys are ordered and unique
 /// * leaf is the lowest level in the tree (level 0)
 /// * non-root leaves must have at least THIRD keys
+/// * a leaf has at most `N` entries
 #[derive(Debug)]
 pub(crate) struct Leaf<K, V, const N: usize> {
     keys: Chunk<(K, V), N>,
+}
+
+impl<K, V, const N: usize> Leaf<K, V, N> {
+    const MEDIAN: usize = N / 2;
+    const THIRD: usize = N / 3;
 }
 
 impl<K: Ord + Clone, V: Clone, P: SharedPointerKind, const N: usize> Node<K, V, P, N> {
@@ -322,7 +322,7 @@ impl<K: Ord + Clone, V: Clone, P: SharedPointerKind, const N: usize> Branch<K, V
         // Underflow if the branch is < 1/2 full. Since the branches are relatively
         // rarely rebalanced (given relaxed leaf underflow), we can afford to be
         // a bit more conservative here.
-        self.keys.len() < NodeSize::<N>::MEDIAN
+        self.keys.len() < Self::MEDIAN
     }
 }
 
@@ -337,7 +337,7 @@ impl<K: Ord + Clone, V: Clone, const N: usize> Leaf<K, V, N> {
         // Underflow if the leaf is < 1/3 full. This relaxed underflow (vs. 1/2 full) is
         // useful to prevent degenerate cases where a random insert/remove workload will
         // constantly merge/split a leaf.
-        self.keys.len() < NodeSize::<N>::THIRD
+        self.keys.len() < Self::THIRD
     }
 }
 
@@ -364,12 +364,12 @@ impl<K: Ord + Clone, V: Clone, P: SharedPointerKind, const N: usize> Branch<K, V
                         Self::merge_leaves(leaves, &mut self.keys, left_idx + 1, true);
                     }
                     (left, mid, _)
-                        if mid.keys.len().min(left.keys.len()) < NodeSize::<N>::THIRD =>
+                        if mid.keys.len().min(left.keys.len()) < Leaf::<K, V, N>::THIRD =>
                     {
                         Self::rebalance_leaves(leaves, &mut self.keys, left_idx);
                     }
                     (_, mid, Some(right))
-                        if mid.keys.len().min(right.keys.len()) < NodeSize::<N>::THIRD =>
+                        if mid.keys.len().min(right.keys.len()) < Leaf::<K, V, N>::THIRD =>
                     {
                         Self::rebalance_leaves(leaves, &mut self.keys, left_idx + 1);
                     }
@@ -383,24 +383,16 @@ impl<K: Ord + Clone, V: Clone, P: SharedPointerKind, const N: usize> Branch<K, V
                     _ => return,
                 };
                 match (left, mid, right) {
-                    (left, mid, _)
-                        if left.keys.len() + mid.keys.len() < NodeSize::<N>::BRANCH_KEYS =>
-                    {
+                    (left, mid, _) if left.keys.len() + mid.keys.len() < N => {
                         Self::merge_branches(branches, &mut self.keys, left_idx, false);
                     }
-                    (_, mid, Some(right))
-                        if mid.keys.len() + right.keys.len() < NodeSize::<N>::BRANCH_KEYS =>
-                    {
+                    (_, mid, Some(right)) if mid.keys.len() + right.keys.len() < N => {
                         Self::merge_branches(branches, &mut self.keys, left_idx + 1, true);
                     }
-                    (left, mid, _)
-                        if mid.keys.len().min(left.keys.len()) < NodeSize::<N>::THIRD =>
-                    {
+                    (left, mid, _) if mid.keys.len().min(left.keys.len()) < Self::THIRD => {
                         Self::rebalance_branches(branches, &mut self.keys, left_idx);
                     }
-                    (_, mid, Some(right))
-                        if mid.keys.len().min(right.keys.len()) < NodeSize::<N>::THIRD =>
-                    {
+                    (_, mid, Some(right)) if mid.keys.len().min(right.keys.len()) < Self::THIRD => {
                         Self::rebalance_branches(branches, &mut self.keys, left_idx + 1);
                     }
                     _ => (),
@@ -548,9 +540,7 @@ impl<K: Ord + Clone, V: Clone, P: SharedPointerKind, const N: usize> Branch<K, V
             }
         };
         match insert_action {
-            InsertAction::Split(new_key, new_node)
-                if self.keys.len() >= NodeSize::<N>::BRANCH_KEYS =>
-            {
+            InsertAction::Split(new_key, new_node) if self.keys.len() >= N => {
                 self.split_branch_insert(i, new_key, new_node)
             }
             InsertAction::Split(separator, new_node) => {
@@ -599,7 +589,7 @@ impl<K: Ord + Clone, V: Clone, P: SharedPointerKind, const N: usize> Branch<K, V
     ) -> InsertAction<K, V, P, N> {
         // A full branch has N keys. After insertion, each half gets MEDIAN
         // keys and one key becomes the separator.
-        let median = NodeSize::<N>::MEDIAN;
+        let median = Self::MEDIAN;
         let split_idx = median + (i > median) as usize;
         let mut right_keys = self.keys.split_off(split_idx);
         let split_idx = median + (i >= median) as usize;
@@ -638,7 +628,7 @@ impl<K: Ord + Clone, V: Clone, const N: usize> Leaf<K, V, N> {
         key: K,
         value: V,
     ) -> InsertAction<K, V, P, N> {
-        let median = NodeSize::<N>::MEDIAN;
+        let median = Self::MEDIAN;
         let mut right_keys = self.keys.split_off(median);
         if i < median {
             self.keys.insert(i, (key, value));

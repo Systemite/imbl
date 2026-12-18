@@ -31,8 +31,8 @@ use equivalent::Comparable;
 
 use crate::hashmap::GenericHashMap;
 use crate::nodes::btree::{
-    ConsumingIter as NodeConsumingIter, Cursor, InsertAction, Iter as NodeIter, Node, NodeSize,
-    DEFAULT_NODE_SIZE,
+    check_node_size, ConsumingIter as NodeConsumingIter, Cursor, InsertAction, Iter as NodeIter,
+    Node, DEFAULT_NODE_SIZE,
 };
 use crate::shared_ptr::DefaultSharedPtr;
 
@@ -86,24 +86,23 @@ pub type OrdMap<K, V> = GenericOrdMap<K, V, DefaultSharedPtr>;
 ///
 /// # Node size
 ///
-/// The const parameter `N` sets the node size of the B+ tree: a leaf holds at
-/// most `N` entries and a branch at most `N` keys and `N + 1` children.
-/// It defaults to 16.
-/// Larger nodes make lookups, iteration and set operations such as
-/// [`intersection`][GenericOrdMap::intersection] faster, because the tree is
-/// shallower. Smaller nodes make persistent updates cheaper, because each
-/// update copies fewer entries. `N` must be an even number of at least 4;
-/// other values fail to compile.
+/// The const parameter `N` sets the maximum node capacity of the B+ tree.
+/// A leaf holds up to `N` entries, and a branch holds up to `N` keys and
+/// `N + 1` children. The default is 16, or 6 with the `small-chunks` feature.
+/// Larger nodes can improve lookups, iteration, and set operations such as
+/// [`intersection`][GenericOrdMap::intersection] by reducing the tree height.
+/// Smaller nodes can reduce the cost of persistent updates by copying fewer
+/// entries per node. `N` must be an even number of at least 4.
 ///
-/// [`OrdMap`] always uses the default node size. Name the full type to pick
-/// another one:
+/// [`OrdMap`] uses the default node size. Specify `N` on `GenericOrdMap` to
+/// choose a different capacity.
 ///
 /// ```
 /// # use imbl::GenericOrdMap;
 /// # use imbl::shared_ptr::DefaultSharedPtr;
-/// type SmallNodeMap<K, V> = GenericOrdMap<K, V, DefaultSharedPtr, 16>;
+/// type LargeNodeMap<K, V> = GenericOrdMap<K, V, DefaultSharedPtr, 64>;
 ///
-/// let mut map = SmallNodeMap::new();
+/// let mut map = LargeNodeMap::new();
 /// map.insert(1, "one");
 /// assert_eq!(map.get(&1), Some(&"one"));
 /// ```
@@ -113,6 +112,13 @@ pub type OrdMap<K, V> = GenericOrdMap<K, V, DefaultSharedPtr>;
 /// # use imbl::shared_ptr::DefaultSharedPtr;
 /// // An odd node size is rejected at compile time.
 /// let map: GenericOrdMap<i32, i32, DefaultSharedPtr, 7> = GenericOrdMap::new();
+/// ```
+///
+/// ```compile_fail
+/// # use imbl::GenericOrdMap;
+/// # use imbl::shared_ptr::DefaultSharedPtr;
+/// // An even node size below the minimum is also rejected.
+/// let map = GenericOrdMap::<i32, i32, DefaultSharedPtr, 2>::unit(1, 2);
 /// ```
 ///
 /// [1]: https://en.wikipedia.org/wiki/B%2B_tree
@@ -128,7 +134,7 @@ impl<K, V, P: SharedPointerKind, const N: usize> GenericOrdMap<K, V, P, N> {
     #[inline]
     #[must_use]
     pub fn new() -> Self {
-        let () = NodeSize::<N>::VALID;
+        const { check_node_size(N) };
         GenericOrdMap {
             size: 0,
             root: None,
@@ -3046,7 +3052,7 @@ mod test {
 
     /// Random inserts and removes against a `BTreeMap`, checking tree invariants
     /// after every operation, for a map with node size `N`.
-    fn check_node_size<const N: usize>(ops: &[(bool, u16)]) {
+    fn check_operations_at_node_size<const N: usize>(ops: &[(bool, u16)]) {
         let mut map: GenericOrdMap<u16, u16, DefaultSharedPtr, N> = GenericOrdMap::new();
         let mut expected = BTreeMap::new();
         for (i, &(insert, key)) in ops.iter().enumerate() {
@@ -3081,11 +3087,11 @@ mod test {
         #![proptest_config(::proptest::test_runner::Config::with_cases(32))]
         #[test]
         fn custom_node_sizes(ref ops in collection::vec((bool::ANY, 0u16..2000), 0..5000)) {
-            check_node_size::<4>(ops);
-            check_node_size::<6>(ops);
-            check_node_size::<16>(ops);
-            check_node_size::<64>(ops);
-            check_node_size::<128>(ops);
+            check_operations_at_node_size::<4>(ops);
+            check_operations_at_node_size::<6>(ops);
+            check_operations_at_node_size::<16>(ops);
+            check_operations_at_node_size::<64>(ops);
+            check_operations_at_node_size::<128>(ops);
         }
     }
 
