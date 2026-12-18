@@ -1142,26 +1142,24 @@ impl<A: Ord + Clone, P: SharedPointerKind, const N: usize> From<&collections::BT
     }
 }
 
-impl<
-        A: Hash + Eq + Ord + Clone,
-        S: BuildHasher,
-        P1: SharedPointerKind,
-        P2: SharedPointerKind,
-        const N: usize,
-    > From<GenericHashSet<A, S, P2>> for GenericOrdSet<A, P1, N>
+impl<A, S, P1, P2, const N: usize> From<GenericHashSet<A, S, P2>> for GenericOrdSet<A, P1, N>
+where
+    A: Hash + Eq + Ord + Clone,
+    S: BuildHasher,
+    P1: SharedPointerKind,
+    P2: SharedPointerKind,
 {
     fn from(hashset: GenericHashSet<A, S, P2>) -> Self {
         hashset.into_iter().collect()
     }
 }
 
-impl<
-        A: Hash + Eq + Ord + Clone,
-        S: BuildHasher,
-        P1: SharedPointerKind,
-        P2: SharedPointerKind,
-        const N: usize,
-    > From<&GenericHashSet<A, S, P2>> for GenericOrdSet<A, P1, N>
+impl<A, S, P1, P2, const N: usize> From<&GenericHashSet<A, S, P2>> for GenericOrdSet<A, P1, N>
+where
+    A: Hash + Eq + Ord + Clone,
+    S: BuildHasher,
+    P1: SharedPointerKind,
+    P2: SharedPointerKind,
 {
     fn from(hashset: &GenericHashSet<A, S, P2>) -> Self {
         hashset.into_iter().cloned().collect()
