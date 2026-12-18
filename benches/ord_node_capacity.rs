@@ -1,11 +1,12 @@
-//! Compare B-tree child storage at the default and a larger node size.
+//! Compare ordered map and set workloads at node sizes 16 and 64.
 //! Run with `--save-baseline before`, then `--baseline before` after a change.
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
-use imbl::{ordmap::GenericOrdMap, shared_ptr::DefaultSharedPtr};
+use imbl::{shared_ptr::DefaultSharedPtr, GenericOrdMap, GenericOrdSet};
 use rand::{rngs::SmallRng, seq::SliceRandom, SeedableRng};
 use std::{hint::black_box, time::Duration};
 
 type Map<const N: usize> = GenericOrdMap<u64, u64, DefaultSharedPtr, N>;
+type Set<const N: usize> = GenericOrdSet<u64, DefaultSharedPtr, N>;
 
 fn node_size<const N: usize>(c: &mut Criterion) {
     const LEN: u64 = 32_768;
@@ -79,9 +80,35 @@ fn node_size<const N: usize>(c: &mut Criterion) {
     group.finish();
 }
 
+fn set_node_size<const N: usize>(c: &mut Criterion) {
+    const LEN: u64 = 65_536;
+    let mut keys: Vec<_> = (0..LEN).collect();
+    keys.shuffle(&mut SmallRng::seed_from_u64(0x0062_7472_6565));
+    let base: Set<N> = keys.iter().copied().collect();
+    let other: Set<N> = keys.iter().map(|k| k + LEN / 2).collect();
+    let mut group = c.benchmark_group(format!("ord_set_node_capacity/{N}"));
+
+    group.bench_function("intersection", |b| {
+        b.iter(|| black_box(base.clone().intersection(other.clone())));
+    });
+    group.bench_function("filter_collect", |b| {
+        b.iter(|| {
+            black_box(
+                base.iter()
+                    .copied()
+                    .filter(|k| k % 2 == 0)
+                    .collect::<Set<N>>(),
+            )
+        });
+    });
+    group.finish();
+}
+
 fn benchmarks(c: &mut Criterion) {
     node_size::<16>(c);
     node_size::<64>(c);
+    set_node_size::<16>(c);
+    set_node_size::<64>(c);
 }
 
 criterion_group! {
