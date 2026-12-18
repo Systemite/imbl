@@ -319,6 +319,28 @@ where
     })
 }
 
+fn bench_lookup_miss<M, K, V>(b: &mut Bencher, size: usize)
+where
+    M: BenchMap<K, V>,
+    K: TestData,
+    V: TestData,
+{
+    // Alternate between stored and missing keys across the sorted key range.
+    let keys = K::generate(size * 2);
+    let (hits, misses): (Vec<_>, Vec<_>) = keys
+        .chunks_exact(2)
+        .map(|pair| (pair[0].clone(), pair[1].clone()))
+        .unzip();
+    let values = V::generate(size);
+    let order = reorder(&misses);
+    let m: M = hits.into_iter().zip(values).collect();
+    b.iter(|| {
+        for k in &order {
+            black_box(m.get(k));
+        }
+    })
+}
+
 fn bench_insert<M, K, V>(b: &mut Bencher, size: usize)
 where
     M: BenchMap<K, V>,
@@ -540,6 +562,12 @@ where
     for size in &[10000, 100000] {
         group.bench_function(format!("lookup_ne_{}", size), |b| {
             bench_lookup_ne::<M, K, V>(b, *size)
+        });
+    }
+
+    for size in &[1000, 10000] {
+        group.bench_function(format!("lookup_miss_{}", size), |b| {
+            bench_lookup_miss::<M, K, V>(b, *size)
         });
     }
 
